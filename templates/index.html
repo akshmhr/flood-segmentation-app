@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Flood Segmentation U-Net</title>
+
+  <!-- Tailwind (CDN) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: { 500: '#2563eb', 600: '#1d4ed8' },
+            accent: { 500: '#ef4444' }
+          },
+          boxShadow: { smooth: '0 10px 30px rgba(0,0,0,0.08)' },
+          borderRadius: { xl2: '1.25rem' }
+        }
+      },
+      darkMode: 'class'
+    }
+  </script>
+</head>
+<body class="bg-gray-50 text-gray-900 dark:bg-gray-900 dark:text-gray-100">
+  <div class="max-w-7xl mx-auto px-4 py-8">
+    <!-- Header -->
+    <div class="flex items-center justify-between mb-6">
+      <div class="flex items-center gap-3">
+        <span class="text-3xl">🌊</span>
+        <h1 class="text-3xl font-bold tracking-tight">Flood Segmentation U-Net</h1>
+      </div>
+      <button id="themeBtn"
+        class="px-3 py-2 text-sm rounded-lg bg-gray-900 text-white hover:opacity-90
+               dark:bg-gray-100 dark:text-gray-900">
+        Toggle Dark
+      </button>
+    </div>
+
+    <!-- Upload & Controls Card -->
+    <div class="bg-white dark:bg-gray-800 rounded-2xl shadow-smooth p-6">
+      <form id="uploadForm" method="post" enctype="multipart/form-data" class="space-y-5">
+        {% if uploaded_image %}
+          <input type="hidden" name="existing_path" value="{{ uploaded_image }}">
+        {% endif %}
+
+        <!-- Drag & drop -->
+        <label for="fileInput"
+               id="dropArea"
+               class="flex flex-col items-center justify-center w-full border-2 border-dashed rounded-2xl p-8 cursor-pointer
+                      bg-gray-50 hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600
+                      border-gray-300 dark:border-gray-500 transition">
+          <input id="fileInput" name="file" type="file" accept="image/png,image/jpeg" class="hidden">
+          <div class="text-center">
+            <div class="text-xl font-semibold">Drop an image here</div>
+            <div class="text-gray-500 dark:text-gray-300">or click to browse (PNG/JPG)</div>
+            <div id="fileName" class="mt-2 text-sm text-gray-600 dark:text-gray-300"></div>
+            {% if uploaded_image %}
+              <div class="mt-1 text-xs text-gray-500 dark:text-gray-300">Using: {{ uploaded_image }}</div>
+            {% endif %}
+          </div>
+        </label>
+
+        <!-- Controls -->
+        <div class="grid sm:grid-cols-2 gap-6">
+          <div>
+            <label class="block text-sm font-medium mb-1">
+              Mask Threshold:
+              <span id="thVal" class="font-semibold">{{ threshold if threshold else '0.50' }}</span>
+            </label>
+            <input type="range" min="0" max="1" step="0.01"
+                   value="{{ threshold if threshold else '0.50' }}"
+                   name="threshold" id="threshold"
+                   class="w-full accent-brand-500">
+          </div>
+          <div>
+            <label class="block text-sm font-medium mb-1">
+              Overlay Opacity:
+              <span id="alphaVal" class="font-semibold">{{ alpha if alpha else '0.50' }}</span>
+            </label>
+            <input type="range" min="0" max="1" step="0.01"
+                   value="{{ alpha if alpha else '0.50' }}"
+                   name="alpha" id="alpha"
+                   class="w-full accent-accent-500">
+          </div>
+        </div>
+
+        <div class="flex items-center gap-3">
+          <button type="submit"
+                  class="px-5 py-3 rounded-xl bg-brand-500 text-white font-medium hover:bg-brand-600 transition">
+            Upload & Predict
+          </button>
+          <div id="fileNameInline" class="text-sm text-gray-600 dark:text-gray-300"></div>
+        </div>
+      </form>
+    </div>
+
+    {% if uploaded_image %}
+    <!-- Results -->
+    <div class="grid md:grid-cols-3 gap-6 mt-8">
+      <!-- Input -->
+      <div class="bg-white dark:bg-gray-800 rounded-2xl shadow-smooth p-4">
+        <h3 class="font-semibold mb-3">Input</h3>
+        <img src="{{ uploaded_image }}" class="rounded-xl w-full object-contain" />
+        <div class="mt-3">
+          <a download href="{{ uploaded_image }}"
+             class="text-sm text-brand-500 hover:underline dark:text-blue-400">Download input</a>
+        </div>
+      </div>
+
+      <!-- Mask -->
+      <div class="bg-white dark:bg-gray-800 rounded-2xl shadow-smooth p-4">
+        <h3 class="font-semibold mb-3">Predicted Mask</h3>
+        <img src="{{ result_image }}"
+             class="rounded-xl w-full object-contain bg-gray-900 dark:bg-gray-950 border border-gray-700" />
+        <div class="mt-3 flex items-center gap-4">
+          <a download href="{{ result_image }}"
+             class="text-sm text-brand-500 hover:underline dark:text-blue-400">Download mask</a>
+          <span class="text-xs text-gray-500 dark:text-gray-300">threshold={{ threshold if threshold else '0.50' }}</span>
+        </div>
+      </div>
+
+      <!-- Overlay -->
+      <div class="bg-white dark:bg-gray-800 rounded-2xl shadow-smooth p-4">
+        <h3 class="font-semibold mb-3">Overlay</h3>
+        <img src="{{ overlay_image }}" class="rounded-xl w-full object-contain" />
+        <div class="mt-3 flex items-center gap-4">
+          <a download href="{{ overlay_image }}"
+             class="text-sm text-brand-500 hover:underline dark:text-blue-400">Download overlay</a>
+          <span class="text-xs text-gray-500 dark:text-gray-300">alpha={{ alpha if alpha else '0.50' }}</span>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+
+  <script>
+    // --- Dark mode persistence ---
+    const btn = document.getElementById('themeBtn');
+
+    // On load: apply saved theme
+    if (localStorage.getItem('theme') === 'dark') {
+      document.documentElement.classList.add('dark');
+    }
+
+    // Toggle & save
+    btn?.addEventListener('click', () => {
+      document.documentElement.classList.toggle('dark');
+      if (document.documentElement.classList.contains('dark')) {
+        localStorage.setItem('theme', 'dark');
+      } else {
+        localStorage.setItem('theme', 'light');
+      }
+    });
+
+    // Show filename
+    const fileInput = document.getElementById('fileInput');
+    const fileName = document.getElementById('fileName');
+    const fileNameInline = document.getElementById('fileNameInline');
+    const dropArea = document.getElementById('dropArea');
+
+    fileInput?.addEventListener('change', () => {
+      const name = fileInput.files[0]?.name || '';
+      fileName.textContent = name;
+      fileNameInline.textContent = name ? `Selected: ${name}` : '';
+    });
+
+    // Drag & drop
+    ['dragenter','dragover'].forEach(evt =>
+      dropArea?.addEventListener(evt, e => { e.preventDefault(); dropArea.classList.add('ring-2','ring-brand-500'); })
+    );
+    ['dragleave','drop'].forEach(evt =>
+      dropArea?.addEventListener(evt, e => { e.preventDefault(); dropArea.classList.remove('ring-2','ring-brand-500'); })
+    );
+    dropArea?.addEventListener('drop', e => {
+      const file = e.dataTransfer.files[0];
+      if (file) {
+        fileInput.files = e.dataTransfer.files;
+        const name = file.name;
+        fileName.textContent = name;
+        fileNameInline.textContent = `Selected: ${name}`;
+      }
+    });
+
+    // Sliders live values
+    const th = document.getElementById('threshold');
+    const thVal = document.getElementById('thVal');
+    th?.addEventListener('input', () => thVal.textContent = (+th.value).toFixed(2));
+
+    const a = document.getElementById('alpha');
+    const aVal = document.getElementById('alphaVal');
+    a?.addEventListener('input', () => aVal.textContent = (+a.value).toFixed(2));
+  </script>
+</body>
+</html>
